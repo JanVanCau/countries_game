@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Place the Country</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌍</text></svg>" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <h1>🌍 Place the Country</h1>
+    <div id="scoreboard" class="scoreboard" hidden></div>
+  </header>
+
+  <main id="app">
+    <!-- Setup -->
+    <section id="screen-setup" class="screen">
+      <div class="card">
+        <h2>New game</h2>
+
+        <div class="field">
+          <span class="label">Players</span>
+          <div class="segmented" data-group="players">
+            <button data-value="2">2</button>
+            <button data-value="3">3</button>
+            <button data-value="4">4</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label">Rounds</span>
+          <div class="segmented" data-group="rounds">
+            <button data-value="3">3</button>
+            <button data-value="5">5</button>
+            <button data-value="10">10</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label">Difficulty</span>
+          <div class="segmented" data-group="difficulty">
+            <button data-value="easy">Easy</button>
+            <button data-value="medium">Medium</button>
+            <button data-value="hard">Hard</button>
+          </div>
+          <p id="difficulty-desc" class="hint"></p>
+        </div>
+
+        <div id="player-names" class="field"></div>
+
+        <p id="setup-warning" class="warning" hidden></p>
+        <button id="start-btn" class="primary big">Start game</button>
+      </div>
+    </section>
+
+    <!-- Hand-off between players -->
+    <section id="screen-handoff" class="screen" hidden>
+      <div class="card center">
+        <p class="muted" id="handoff-round"></p>
+        <h2 id="handoff-player"></h2>
+        <p class="muted">Pass the device. When you're ready, place these countries:</p>
+        <ul id="handoff-countries" class="country-preview"></ul>
+        <button id="handoff-btn" class="primary big">I'm ready →</button>
+      </div>
+    </section>
+
+    <!-- Play -->
+    <section id="screen-play" class="screen play" hidden>
+      <div class="play-head">
+        <span id="play-meta" class="muted"></span>
+        <span id="play-region" class="region-badge"></span>
+      </div>
+      <div id="tray" class="tray"></div>
+      <div id="map-wrap" class="map-wrap">
+        <div id="map-stage" class="map-stage">
+          <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div id="pin-layer" class="pin-layer"></div>
+        </div>
+        <div class="zoom-controls">
+          <button id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="zoom-reset" type="button" title="Reset view" aria-label="Reset view">⟳</button>
+        </div>
+        <button id="submit-btn" class="primary map-submit" disabled>Submit</button>
+      </div>
+    </section>
+
+    <!-- Result -->
+    <section id="screen-result" class="screen play" hidden>
+      <div class="play-head">
+        <span id="result-meta" class="muted"></span>
+        <span id="result-score" class="region-badge"></span>
+      </div>
+      <div id="result-map-wrap" class="map-wrap">
+        <div id="result-stage" class="map-stage">
+          <svg id="result-map" xmlns="http://www.w3.org/2000/svg"></svg>
+          <div id="result-pin-layer" class="pin-layer"></div>
+        </div>
+      </div>
+      <div class="tray-wrap">
+        <ul id="result-list" class="result-list"></ul>
+        <button id="next-btn" class="primary">Next →</button>
+      </div>
+    </section>
+
+    <!-- Final -->
+    <section id="screen-final" class="screen" hidden>
+      <div class="card center">
+        <h2>🏆 Final scores</h2>
+        <ol id="final-board" class="final-board"></ol>
+        <button id="again-btn" class="primary big">Play again</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Vendored libraries (offline) -->
+  <script src="vendor/d3.min.js"></script>
+  <script src="vendor/topojson-client.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
