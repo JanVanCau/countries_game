@@ -101,54 +101,59 @@ button.primary.big { width: 100%; padding: 14px; font-size: 16px; }
 .play-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .region-badge { background: #e0e7ff; color: #3730a3; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; }
 
+/* the globe lives on a dark "space" panel and fills its wrap */
 .map-wrap {
   position: relative;
   width: 100%;
   height: min(58vh, 560px);
-  background: #cfe3f3; /* sea */
-  border: 1px solid var(--line);
+  background: radial-gradient(circle at 50% 40%, #131c2e 0%, #080d17 70%, #05080f 100%);
+  border: 1px solid #16233a;
   border-radius: var(--radius);
   overflow: hidden;
   touch-action: none;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
-/* on the play screen the map fills all remaining vertical space; the tray sits
-   above it and the submit button is overlaid in the map's bottom-right corner */
-#screen-play .map-wrap { flex: 1; height: auto; min-height: 0; }
-.map-stage { position: relative; overflow: hidden; transform-origin: 0 0; will-change: transform; }
-#map-wrap.panning { cursor: grabbing; }
-#map, #result-map { display: block; width: 100%; height: 100%; }
+/* the globe fills all the vertical space left over: on the play screen the tray
+   sits above it and the submit button is overlaid in its bottom-right corner;
+   on the result screen the per-country read-back sits below it */
+#screen-play .map-wrap,
+#screen-result .map-wrap { flex: 1; height: auto; min-height: 240px; }
+/* out of flow, so the panel's height comes from the layout rather than from
+   whatever pixel size the canvas last happened to be given */
+.globe { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+.map-wrap.spinning .globe { cursor: grabbing; }
 
-.country { fill: #ffffff; stroke: #111827; stroke-width: 0.6px; vector-effect: non-scaling-stroke; }
-.country.ctx { fill: #eef1f4; }              /* non-target context land */
-.country.answer { fill: #bbf7d0; stroke: #15803d; stroke-width: 1px; } /* correct location on result */
-/* a country that already received a placed name stays yellow */
-.country.filled { fill: #fde68a; stroke: #b45309; stroke-width: 1px; }
-/* live highlight of the single country under the pointer while dragging a name */
-.country.hover { fill: #fcd34d; stroke: #b45309; stroke-width: 1.2px; }
+.globe-hint {
+  position: absolute; left: 50%; top: 10px; transform: translateX(-50%); margin: 0; z-index: 5;
+  padding: 5px 12px; border-radius: 999px;
+  background: rgba(8, 14, 26, 0.66); border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 12px; color: rgba(255, 255, 255, 0.82); white-space: nowrap;
+  pointer-events: none; user-select: none;
+  transition: opacity 0.4s ease;
+}
+/* it has done its job as soon as the player spins or zooms the globe */
+.map-wrap.globe-touched .globe-hint { opacity: 0; }
 
-/* zoom / reset controls, overlaid bottom-left of the map (submit sits bottom-right) */
-.zoom-controls {
+/* zoom / reset controls, overlaid bottom-left of the globe (submit sits bottom-right) */
+.globe-controls {
   position: absolute; left: 10px; bottom: 10px; z-index: 6;
   display: flex; flex-direction: column; gap: 6px;
 }
-.zoom-controls button {
+.globe-controls button {
   width: 38px; height: 38px; padding: 0; border-radius: 10px;
-  border: 1px solid var(--line); background: rgba(255,255,255,0.95); color: var(--ink);
+  border: 1px solid rgba(255,255,255,0.25); background: rgba(12, 20, 34, 0.72); color: #f1f5f9;
   font-size: 20px; font-weight: 700; line-height: 1; cursor: pointer;
   box-shadow: var(--shadow); display: flex; align-items: center; justify-content: center;
+  backdrop-filter: blur(4px);
 }
-.zoom-controls button:hover { background: #fff; }
-.zoom-controls button:active { background: #eef2f7; }
+.globe-controls button:hover { background: rgba(30, 45, 70, 0.9); }
+.globe-controls button:active { background: rgba(60, 80, 110, 0.9); }
 
-.pin-layer { position: absolute; inset: 0; pointer-events: none; }
-/* --inv counteracts the stage's zoom scale so pins keep a constant screen size;
-   the transform scales about the pin's tip (bottom-centre) so it stays anchored */
+.pin-layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+/* pins are placed in screen space every frame from their lon/lat, so they keep
+   a constant size and stay glued to their spot on the globe */
 .pin {
   position: absolute; transform-origin: 50% 100%;
-  transform: translate(-50%, -100%) scale(var(--inv, 1));
+  transform: translate(-50%, -100%);
   background: var(--accent); color: #fff; font-size: 13px; font-weight: 600;
   padding: 4px 9px; border-radius: 8px; white-space: nowrap;
   box-shadow: 0 2px 6px rgba(0,0,0,0.25); cursor: grab; pointer-events: auto;
@@ -212,5 +217,5 @@ button.primary.big { width: 100%; padding: 14px; font-size: 16px; }
 
 @media (max-width: 560px) {
   .topbar { flex-direction: column; align-items: flex-start; gap: 8px; }
-  #screen-result .map-wrap { height: 52vh; }
+  #screen-result .map-wrap { flex: 0 0 auto; height: 52vh; }
 }

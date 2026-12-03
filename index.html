@@ -73,14 +73,13 @@
       </div>
       <div id="tray" class="tray"></div>
       <div id="map-wrap" class="map-wrap">
-        <div id="map-stage" class="map-stage">
-          <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
-          <div id="pin-layer" class="pin-layer"></div>
-        </div>
-        <div class="zoom-controls">
+        <canvas id="map" class="globe"></canvas>
+        <div id="pin-layer" class="pin-layer"></div>
+        <p class="globe-hint">Drag to spin · scroll or pinch to zoom · double-click to zoom in</p>
+        <div class="globe-controls">
           <button id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
           <button id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-          <button id="zoom-reset" type="button" title="Reset view" aria-label="Reset view">⟳</button>
+          <button id="zoom-reset" type="button" title="Back to the region" aria-label="Back to the region">⟳</button>
         </div>
         <button id="submit-btn" class="primary map-submit" disabled>Submit</button>
       </div>
@@ -93,9 +92,12 @@
         <span id="result-score" class="region-badge"></span>
       </div>
       <div id="result-map-wrap" class="map-wrap">
-        <div id="result-stage" class="map-stage">
-          <svg id="result-map" xmlns="http://www.w3.org/2000/svg"></svg>
-          <div id="result-pin-layer" class="pin-layer"></div>
+        <canvas id="result-map" class="globe"></canvas>
+        <div id="result-pin-layer" class="pin-layer"></div>
+        <div class="globe-controls">
+          <button id="result-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+          <button id="result-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+          <button id="result-zoom-reset" type="button" title="Back to the region" aria-label="Back to the region">⟳</button>
         </div>
       </div>
       <div class="tray-wrap">

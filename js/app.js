@@ -1,5 +1,9 @@
 // UI, screen flow and drag-to-place interaction.
-import { loadCountries, buildStage, resolveCountry, continentFeatures, targetPool } from "./geo.js";
+import {
+  loadCountries, featureIndex, resolveCountry, targetPool,
+  regionFitFeatures, regionsOf, regionsCentre, anchorOf,
+} from "./geo.js";
+import { createGlobe } from "./globe.js";
 import { createGame, currentTurn, isFinished, scoreTurn, advance, leaderboard } from "./game.js";
 
 const $ = (sel) => document.querySelector(sel);
@@ -8,9 +12,9 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const setup = { players: 2, rounds: 5, difficulty: "easy" };
 let game = null;
 let tokens = [];          // [{name, placed, lonlat}]
-let mapCtx = null;        // {continent, projection, stage, view:{scale,tx,ty}}
+let playGlobe = null;     // interactive globe on the play screen
+let resultGlobe = null;   // read-back globe on the result screen
 let drag = null;          // active drag state (dragging a country name)
-let pan = null;           // active map-pan state
 let hoverName = null;     // country currently highlighted under the pointer
 
 // ---------- screen switching ----------
@@ -100,7 +104,6 @@ function renderScoreboard() {
   sb.hidden = false;
   sb.innerHTML = "";
   const active = currentTurn(game)?.player;
-  leaderboard(game); // (no-op ordering here; we show in player order)
   game.scores.forEach((score, i) => {
     const chip = el("div", "sb-chip" + (i === active ? " active" : ""));
     chip.appendChild(el("span", "sb-name", game.playerNames[i]));
@@ -141,52 +144,73 @@ $("#handoff-btn").addEventListener("click", () => {
   }
 });
 
-// ---------- play ----------
-function mapSize(wrap) {
-  const r = wrap.getBoundingClientRect();
-  return { width: Math.round(r.width), height: Math.round(r.height) };
-}
-
-function drawBasemap(svg, stage, continent, wrapW, wrapH, { answerNames = [] } = {}) {
-  const { projection, path, w, h } = buildStage(continent, wrapW, wrapH);
-  stage.style.width = w + "px";
-  stage.style.height = h + "px";
-  svg.setAttribute("width", w);
-  svg.setAttribute("height", h);
-  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  svg.innerHTML = "";
-  const answers = new Set(answerNames);
-  for (const f of continentFeatures(continent)) {
-    const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    p.setAttribute("d", path(f) || "");
-    let cls = "country";
-    if (!f.properties.target) cls += " ctx";
-    if (answers.has(f.properties.name)) cls += " answer";
-    p.setAttribute("class", cls);
-    p.dataset.name = f.properties.name;
-    const c = path.centroid(f);
-    if (Number.isFinite(c[0]) && Number.isFinite(c[1])) {
-      p.dataset.cx = c[0].toFixed(1);
-      p.dataset.cy = c[1].toFixed(1);
-    }
-    svg.appendChild(p);
+// ---------- globes ----------
+function getPlayGlobe() {
+  if (!playGlobe) {
+    playGlobe = createGlobe({
+      canvas: $("#map"),
+      wrap: $("#map-wrap"),
+      pinLayer: $("#pin-layer"),
+    });
+    playGlobe.setFeatures(featureIndex());
+    // a name being dragged has to re-evaluate its target when the view moves
+    playGlobe.onViewChange(() => { if (drag) refreshHover(); });
   }
-  return { projection, w, h };
+  return playGlobe;
 }
 
+function getResultGlobe() {
+  if (!resultGlobe) {
+    resultGlobe = createGlobe({
+      canvas: $("#result-map"),
+      wrap: $("#result-map-wrap"),
+      pinLayer: $("#result-pin-layer"),
+    });
+    resultGlobe.setFeatures(featureIndex());
+  }
+  return resultGlobe;
+}
+
+// Point the globe at the region a turn is asking about: centred on it, zoomed
+// so it fills the frame, and the same opening view every time that region comes
+// up. Reached with a short swing, so it's clear where on Earth we've landed.
+function frameRegions(globe, regions, { extra = [], fly = true } = {}) {
+  const fit = regionFitFeatures(regions);
+  const cam = fit.length
+    ? globe.cameraFor([...fit, ...extra])
+    : { lon: 0, lat: 15, zoom: 1 };
+  if (!fly) {
+    globe.setCamera(cam);
+    globe.setHome(cam);
+    return;
+  }
+  // set off from a wider view to one side, so the move reads as travel
+  globe.setCamera({ lon: cam.lon - 42, lat: cam.lat * 0.4, zoom: Math.min(cam.zoom, 1.15) }, { silent: true });
+  globe.flyTo(cam, { duration: 820 });
+}
+
+// What the badge calls the view: the region itself when a turn draws on just
+// one (most do), otherwise the continent its regions share.
+function regionLabel(regions, continent) {
+  return regions.length === 1 ? regions[0] : continent;
+}
+
+// ---------- play ----------
 function startPlay() {
   const turn = currentTurn(game);
+  const regions = regionsOf(turn.countries);
   tokens = turn.countries.map((name) => ({ name, placed: false, lonlat: null }));
+  hoverName = null;
   renderScoreboard();
   $("#play-meta").textContent = `${game.playerNames[turn.player]} · Round ${turn.round + 1}/${game.rounds}`;
-  $("#play-region").textContent = turn.continent;
+  $("#play-region").textContent = regionLabel(regions, turn.continent);
   show("play");
-  // draw after layout so the wrap has its real size
+  // build the view after layout, so the wrap has its real size
   requestAnimationFrame(() => {
-    const { width, height } = mapSize($("#map-wrap"));
-    const { projection } = drawBasemap($("#map"), $("#map-stage"), turn.continent, width, height);
-    mapCtx = { continent: turn.continent, projection, stage: $("#map-stage"), view: { scale: 1, tx: 0, ty: 0 } };
-    applyView();
+    const g = getPlayGlobe();
+    g.resize();
+    g.setState({ focus: turn.continent, filled: new Set(), answers: new Set(), hover: null, guides: [] });
+    frameRegions(g, regions, { fly: true });
     renderTokens();
     updateSubmit();
   });
@@ -195,17 +219,17 @@ function startPlay() {
 function renderTokens() {
   const tray = $("#tray");
   const pinLayer = $("#pin-layer");
+  const g = getPlayGlobe();
   tray.innerHTML = "";
   pinLayer.innerHTML = "";
+  const pins = [];
   for (const t of tokens) {
     if (t.placed) {
-      const [x, y] = mapCtx.projection(t.lonlat) || [0, 0];
       const pin = el("div", "pin", t.name);
-      pin.style.left = x + "px";
-      pin.style.top = y + "px";
       pin.dataset.name = t.name;
       pin.addEventListener("pointerdown", (e) => startDrag(e, t));
       pinLayer.appendChild(pin);
+      pins.push({ lonlat: t.lonlat, node: pin });
     } else {
       const chip = el("div", "chip", t.name);
       chip.dataset.name = t.name;
@@ -213,22 +237,21 @@ function renderTokens() {
       tray.appendChild(chip);
     }
   }
+  g.setPins(pins);
   updateFilled();
 }
 
 // Keep every country that currently holds a placed name filled yellow, so it's
 // clear at a glance which countries have already been answered.
 function updateFilled() {
-  if (!mapCtx) return;
+  if (!playGlobe) return;
   const filled = new Set();
   for (const t of tokens) {
     if (!t.placed) continue;
-    const name = resolveCountry(mapCtx.continent, mapCtx.projection, t.lonlat);
+    const name = resolveCountry(t.lonlat);
     if (name) filled.add(name);
   }
-  $("#map").querySelectorAll("path.country").forEach((p) => {
-    p.classList.toggle("filled", filled.has(p.dataset.name));
-  });
+  playGlobe.setState({ filled });
 }
 
 function updateSubmit() {
@@ -243,27 +266,10 @@ function clearGhosts() {
 }
 
 // Highlight at most one country at a time: the one the pointer is currently over.
-// Passing null clears the highlight. Reverts to white/context fill automatically.
 function setHover(name) {
   if (name === hoverName) return;
   hoverName = name;
-  $("#map").querySelectorAll("path.country").forEach((p) => {
-    p.classList.toggle("hover", name != null && p.dataset.name === name);
-  });
-}
-
-// Convert a pointer event to a lon/lat on the map, honouring the current
-// zoom/pan transform. Returns null if the pointer isn't over the visible map.
-function pointerLonLat(e) {
-  const st = mapCtx.stage.getBoundingClientRect();
-  const wrap = $("#map-wrap").getBoundingClientRect();
-  const left = Math.max(st.left, wrap.left), right = Math.min(st.right, wrap.right);
-  const top = Math.max(st.top, wrap.top), bottom = Math.min(st.bottom, wrap.bottom);
-  if (e.clientX < left || e.clientX > right || e.clientY < top || e.clientY > bottom) return null;
-  const s = mapCtx.view.scale;
-  const lonlat = mapCtx.projection.invert([(e.clientX - st.left) / s, (e.clientY - st.top) / s]);
-  if (!lonlat || !Number.isFinite(lonlat[0]) || !Number.isFinite(lonlat[1])) return null;
-  return lonlat;
+  playGlobe.setState({ hover: name });
 }
 
 function startDrag(e, token) {
@@ -272,7 +278,8 @@ function startDrag(e, token) {
   clearGhosts();
   const ghost = el("div", "chip ghost", token.name);
   document.body.appendChild(ghost);
-  drag = { token, ghost };
+  drag = { token, ghost, event: e };
+  playGlobe.suspend(true);
   moveGhost(e);
   window.addEventListener("pointermove", onDragMove);
   window.addEventListener("pointerup", onDragUp);
@@ -288,28 +295,36 @@ function endDrag() {
   clearGhosts();
   setHover(null);
   drag = null;
+  playGlobe.suspend(false);
   window.removeEventListener("pointermove", onDragMove);
   window.removeEventListener("pointerup", onDragUp);
   window.removeEventListener("pointercancel", onDragCancel);
 }
 
+// Which country would this drop land on? Also called after a zoom, since the
+// globe can move under a stationary pointer.
+function refreshHover() {
+  if (!drag) return;
+  const lonlat = playGlobe.eventLonLat(drag.event);
+  setHover(lonlat ? resolveCountry(lonlat) : null);
+}
+
 function onDragMove(e) {
   if (!drag) return;
+  drag.event = e;
   moveGhost(e);
-  // live-highlight whichever country the drop point would land on
-  const lonlat = pointerLonLat(e);
-  setHover(lonlat ? resolveCountry(mapCtx.continent, mapCtx.projection, lonlat) : null);
+  refreshHover();
 }
 
 function onDragUp(e) {
   if (!drag) return;
   const { token } = drag;
-  const lonlat = pointerLonLat(e);
+  const lonlat = playGlobe.eventLonLat(e);
   if (lonlat) {
     token.placed = true;
     token.lonlat = lonlat;
   } else {
-    // dropped outside the map -> send back to tray
+    // dropped off the globe -> send back to tray
     token.placed = false;
     token.lonlat = null;
   }
@@ -326,111 +341,19 @@ function onDragCancel() {
   renderTokens();
 }
 
-// ---------- zoom & pan ----------
-// The whole stage (svg + pins) is scaled/translated with a CSS transform, so
-// pins stay glued to their countries for free. Drop-point maths divides by the
-// scale (see pointerLonLat) to stay in the projection's own coordinate space.
-const MIN_SCALE = 1, MAX_SCALE = 8;
-
-function applyView() {
-  if (!mapCtx) return;
-  const { view, stage } = mapCtx;
-  stage.style.transform = `translate(${view.tx}px, ${view.ty}px) scale(${view.scale})`;
-  // pins live inside the scaled stage; the inverse factor keeps them screen-sized
-  stage.style.setProperty("--inv", 1 / view.scale);
-}
-
-// Keep the map from being panned off into empty space.
-function clampPan() {
-  if (!mapCtx) return;
-  const wrap = $("#map-wrap").getBoundingClientRect();
-  const st = mapCtx.stage.getBoundingClientRect();
-  let dx = 0, dy = 0;
-  if (st.width <= wrap.width) {
-    if (st.left < wrap.left) dx = wrap.left - st.left;
-    else if (st.right > wrap.right) dx = wrap.right - st.right;
-  } else {
-    if (st.left > wrap.left) dx = wrap.left - st.left;
-    else if (st.right < wrap.right) dx = wrap.right - st.right;
-  }
-  if (st.height <= wrap.height) {
-    if (st.top < wrap.top) dy = wrap.top - st.top;
-    else if (st.bottom > wrap.bottom) dy = wrap.bottom - st.bottom;
-  } else {
-    if (st.top > wrap.top) dy = wrap.top - st.top;
-    else if (st.bottom < wrap.bottom) dy = wrap.bottom - st.bottom;
-  }
-  if (dx || dy) { mapCtx.view.tx += dx; mapCtx.view.ty += dy; applyView(); }
-}
-
-// Zoom around a fixed screen point (cx, cy) so it stays under the cursor.
-function zoomAt(cx, cy, factor) {
-  if (!mapCtx) return;
-  const v = mapCtx.view;
-  const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, v.scale * factor));
-  if (next === v.scale) return;
-  const st = mapCtx.stage.getBoundingClientRect();
-  const ratio = next / v.scale;
-  v.tx += (cx - st.left) * (1 - ratio);
-  v.ty += (cy - st.top) * (1 - ratio);
-  v.scale = next;
-  applyView();
-  clampPan();
-}
-
-function zoomFromButton(factor) {
-  const wrap = $("#map-wrap").getBoundingClientRect();
-  zoomAt(wrap.left + wrap.width / 2, wrap.top + wrap.height / 2, factor);
-}
-
-function resetView() {
-  if (!mapCtx) return;
-  mapCtx.view = { scale: 1, tx: 0, ty: 0 };
-  applyView();
-}
-
-$("#zoom-in").addEventListener("click", () => zoomFromButton(1.5));
-$("#zoom-out").addEventListener("click", () => zoomFromButton(1 / 1.5));
-$("#zoom-reset").addEventListener("click", resetView);
-
-$("#map-wrap").addEventListener("wheel", (e) => {
-  if ($("#screen-play").hidden || !mapCtx) return;
-  e.preventDefault();
-  zoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.12 : 1 / 1.12);
-}, { passive: false });
-
-// Pan by dragging empty map (not a pin, not the zoom buttons, not mid name-drag).
-$("#map-wrap").addEventListener("pointerdown", (e) => {
-  if ($("#screen-play").hidden || !mapCtx || drag) return;
-  if (e.target.closest(".pin") || e.target.closest(".zoom-controls")) return;
-  pan = { x: e.clientX, y: e.clientY, tx: mapCtx.view.tx, ty: mapCtx.view.ty };
-  $("#map-wrap").classList.add("panning");
-  window.addEventListener("pointermove", onPanMove);
-  window.addEventListener("pointerup", onPanEnd);
-  window.addEventListener("pointercancel", onPanEnd);
-});
-
-function onPanMove(e) {
-  if (!pan) return;
-  mapCtx.view.tx = pan.tx + (e.clientX - pan.x);
-  mapCtx.view.ty = pan.ty + (e.clientY - pan.y);
-  applyView();
-}
-
-function onPanEnd() {
-  pan = null;
-  $("#map-wrap").classList.remove("panning");
-  clampPan();
-  window.removeEventListener("pointermove", onPanMove);
-  window.removeEventListener("pointerup", onPanEnd);
-  window.removeEventListener("pointercancel", onPanEnd);
-}
+// ---------- globe controls ----------
+$("#zoom-in").addEventListener("click", () => { playGlobe?.stopAnim(); playGlobe?.zoomBy(1.6); });
+$("#zoom-out").addEventListener("click", () => { playGlobe?.stopAnim(); playGlobe?.zoomBy(1 / 1.6); });
+$("#zoom-reset").addEventListener("click", () => playGlobe?.goHome());
+$("#result-zoom-in").addEventListener("click", () => { resultGlobe?.stopAnim(); resultGlobe?.zoomBy(1.6); });
+$("#result-zoom-out").addEventListener("click", () => { resultGlobe?.stopAnim(); resultGlobe?.zoomBy(1 / 1.6); });
+$("#result-zoom-reset").addEventListener("click", () => resultGlobe?.goHome());
 
 // ---------- submit / result ----------
 $("#submit-btn").addEventListener("click", () => {
   const placements = new Map();
   for (const t of tokens) {
-    placements.set(t.name, t.placed ? resolveCountry(mapCtx.continent, mapCtx.projection, t.lonlat) : null);
+    placements.set(t.name, t.placed ? resolveCountry(t.lonlat) : null);
   }
   const { results, gained } = scoreTurn(game, placements);
   showResult(results, gained);
@@ -443,28 +366,61 @@ function showResult(results, gained) {
   $("#result-score").textContent = `+${gained} point${gained === 1 ? "" : "s"}`;
   show("result");
   requestAnimationFrame(() => {
-    const { width, height } = mapSize($("#result-map-wrap"));
-    const { projection } = drawBasemap($("#result-map"), $("#result-stage"), turn.continent, width, height, { answerNames: turn.countries });
-    // pins showing where the player dropped each name
-    const pinLayer = $("#result-pin-layer");
-    pinLayer.innerHTML = "";
+    const g = getResultGlobe();
+    g.resize();
+
+    // dashed links from a wrong drop to where the country actually is
+    const guides = [];
     for (const t of tokens) {
       if (!t.placed) continue;
       const res = results.find((r) => r.country === t.name);
-      const [x, y] = projection(t.lonlat) || [0, 0];
-      const pin = el("div", "pin " + (res.correct ? "correct" : "wrong"), t.name);
-      pin.style.left = x + "px";
-      pin.style.top = y + "px";
-      pinLayer.appendChild(pin);
+      if (res?.correct) continue;
+      const c = anchorOf(t.name);
+      if (c) guides.push({ from: t.lonlat, to: c });
     }
+    g.setState({
+      focus: turn.continent,
+      answers: new Set(turn.countries),
+      filled: new Set(),
+      hover: null,
+      guides,
+    });
+
+    // widen the opening view to take in drops and answers that sit outside the
+    // region — but not one on the far side of the planet, which would zoom the
+    // whole thing out to a dot
+    const regions = regionsOf(turn.countries);
+    const centre = regionsCentre(regions);
+    const extra = [];
+    const include = (ll) => {
+      if (!ll) return;
+      if (centre && d3.geoDistance(ll, centre) > 1.0) return;           // ~57°
+      extra.push({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: ll } });
+    };
+    for (const t of tokens) if (t.placed) include(t.lonlat);
+    for (const name of turn.countries) include(anchorOf(name));
+    frameRegions(g, regions, { extra, fly: false });
+
+    // pins showing where the player dropped each name
+    const pinLayer = $("#result-pin-layer");
+    pinLayer.innerHTML = "";
+    const pins = [];
+    for (const t of tokens) {
+      if (!t.placed) continue;
+      const res = results.find((r) => r.country === t.name);
+      const pin = el("div", "pin " + (res.correct ? "correct" : "wrong"), t.name);
+      pinLayer.appendChild(pin);
+      pins.push({ lonlat: t.lonlat, node: pin });
+    }
+    g.setPins(pins);
+
     // result list
     const list = $("#result-list");
     list.innerHTML = "";
     for (const r of results) {
       const li = el("li", r.correct ? "ok" : "bad");
       li.appendChild(el("span", "mark", r.correct ? "✓" : "✗"));
-      const txt = el("span", "res-name", r.country);
-      li.appendChild(txt);
+      li.appendChild(el("span", "res-name", r.country));
       if (!r.correct) {
         const where = r.resolved ? `placed on ${r.resolved}` : "not on any country";
         li.appendChild(el("span", "res-note", where));
@@ -508,18 +464,18 @@ $("#start-btn").addEventListener("click", () => {
   showHandoff();
 });
 
-// redraw current map on resize (pins reposition from stored lon/lat)
+// Re-fit both globes on resize; the camera is stored in lon/lat/zoom, so the
+// view survives — only the pixel radius of the globe changes.
 let resizeTimer = null;
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (!$("#screen-play").hidden && mapCtx) {
-      const { width, height } = mapSize($("#map-wrap"));
-      const { projection } = drawBasemap($("#map"), $("#map-stage"), mapCtx.continent, width, height);
-      mapCtx = { ...mapCtx, projection, view: { scale: 1, tx: 0, ty: 0 } };
-      applyView();
-      hoverName = null;
-      renderTokens();
+    const turn = game && !isFinished(game) ? currentTurn(game) : null;
+    const fit = turn ? regionFitFeatures(regionsOf(turn.countries)) : [];
+    for (const g of [playGlobe, resultGlobe]) {
+      if (!g) continue;
+      g.resize();
+      if (fit.length) g.setHome(g.cameraFor(fit));
     }
   }, 150);
 });
